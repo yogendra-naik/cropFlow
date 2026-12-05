@@ -6,9 +6,14 @@ import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from app.crop_recommendation import recommend_crops
 
 from app.database import supabase
 
+
+# --------------------------------------------------
+# KARNATAKA TALUK LOCATIONS
+# --------------------------------------------------
 
 KARNATAKA_TALUKS = {
     "Sagara": {
@@ -24,6 +29,7 @@ KARNATAKA_TALUKS = {
     }
 }
 
+
 # --------------------------------------------------
 # CONFIGURATION
 # --------------------------------------------------
@@ -34,7 +40,7 @@ load_dotenv(BASE_DIR / ".env")
 app = FastAPI(
     title="CropFlow API",
     description="AI-Based Post-Harvest Loss Prediction and Market Route Optimization",
-    version="1.0.0",
+    version="1.0.0"
 )
 
 
@@ -54,6 +60,12 @@ class Farm(BaseModel):
     area_acres: float = Field(gt=0)
 
 
+class CropRecommendationRequest(BaseModel):
+    district: str = Field(min_length=2)
+    block: str = Field(min_length=2)
+    village: str = Field(min_length=2)
+
+
 # --------------------------------------------------
 # HOME
 # --------------------------------------------------
@@ -64,7 +76,7 @@ def home():
         "message": "Welcome to CropFlow API",
         "status": "running",
         "supported_state": "Karnataka",
-        "supported_country": "India",
+        "supported_country": "India"
     }
 
 
@@ -76,11 +88,12 @@ def home():
 def get_farmers():
     try:
         return supabase.table("farmers").select("*").execute().data
+
     except Exception as e:
         print("GET FARMERS ERROR:", repr(e))
         raise HTTPException(
             status_code=500,
-            detail="Unable to fetch farmers. Check the server terminal.",
+            detail="Unable to fetch farmers. Check the server terminal."
         )
 
 
@@ -92,15 +105,17 @@ def create_farmer(farmer: Farmer):
             .insert(farmer.model_dump())
             .execute()
         )
+
         return {
             "message": "Farmer created successfully",
-            "data": result.data,
+            "data": result.data
         }
+
     except Exception as e:
         print("CREATE FARMER ERROR:", repr(e))
         raise HTTPException(
             status_code=500,
-            detail="Unable to create farmer. Check the server terminal.",
+            detail="Unable to create farmer. Check the server terminal."
         )
 
 
@@ -109,6 +124,7 @@ def create_farmer(farmer: Farmer):
 # --------------------------------------------------
 
 def find_farm_location(location: str, api_key: str) -> dict:
+
     parts = [
         part.strip().lower()
         for part in location.split(",")
@@ -133,7 +149,7 @@ def find_farm_location(location: str, api_key: str) -> dict:
             detail=(
                 "For this demonstration, include Karnataka in the location. "
                 "Example: Sagara, Shivamogga, Karnataka, India."
-            ),
+            )
         )
 
     search_text = location.strip()
@@ -153,6 +169,7 @@ def find_farm_location(location: str, api_key: str) -> dict:
             },
             timeout=20,
         )
+
         response.raise_for_status()
         results = response.json().get("results", [])
 
@@ -160,18 +177,19 @@ def find_farm_location(location: str, api_key: str) -> dict:
         print("GEOAPIFY ERROR:", repr(e))
         raise HTTPException(
             status_code=502,
-            detail="Geoapify location service failed. Please try again.",
+            detail="Geoapify location service failed. Please try again."
         )
 
     if not results:
         raise HTTPException(
             status_code=404,
-            detail="Location not found. Check the spelling and try again.",
+            detail="Location not found. Check the spelling and try again."
         )
 
     candidates = []
 
     for result in results:
+
         country = str(
             result.get("country_code", "")
         ).strip().lower()
@@ -202,9 +220,9 @@ def find_farm_location(location: str, api_key: str) -> dict:
         if country != "in" or state != "karnataka":
             continue
 
-        # When Shivamogga is requested, verify district/address
-        # information where the geocoder supplies it.
+        # Verify Shivamogga when requested.
         if shivamogga_requested:
+
             district_matches = any(
                 "shivamogga" in district or "shimoga" in district
                 for district in districts
@@ -221,11 +239,11 @@ def find_farm_location(location: str, api_key: str) -> dict:
         try:
             latitude = float(result["lat"])
             longitude = float(result["lon"])
+
         except (KeyError, TypeError, ValueError):
             continue
 
         # Approximate Karnataka bounding box.
-        # This is a sanity check, not an exact state boundary.
         if not (11.5 <= latitude <= 18.5):
             continue
 
@@ -247,7 +265,7 @@ def find_farm_location(location: str, api_key: str) -> dict:
             detail=(
                 "No matching Karnataka location passed validation. "
                 "Try: Sagara, Shivamogga, Karnataka, India."
-            ),
+            )
         )
 
     return candidates[0]
@@ -261,18 +279,19 @@ def find_farm_location(location: str, api_key: str) -> dict:
 def get_farms():
     try:
         return supabase.table("farms").select("*").execute().data
+
     except Exception as e:
         print("GET FARMS ERROR:", repr(e))
         raise HTTPException(
             status_code=500,
-            detail="Unable to fetch farms. Check the server terminal.",
+            detail="Unable to fetch farms. Check the server terminal."
         )
 
 
 @app.post("/farms")
 def create_farm(farm: Farm):
 
-    # Find the taluk in our predefined dictionary
+    # Find the taluk in our predefined dictionary.
     location_name = farm.location.strip()
 
     selected = next(
@@ -284,14 +303,14 @@ def create_farm(farm: Farm):
         None
     )
 
-    # Check whether the taluk is supported
+    # Check whether the taluk is supported.
     if selected is None:
         raise HTTPException(
             status_code=400,
             detail="Taluk not supported. Please select a registered taluk."
         )
 
-    # Prepare farm data with predefined coordinates
+    # Prepare farm data with predefined coordinates.
     farm_data = {
         "farmer_id": farm.farmer_id,
         "location": location_name,
@@ -300,7 +319,7 @@ def create_farm(farm: Farm):
         "area_acres": farm.area_acres,
     }
 
-    # Insert farm details into Supabase
+    # Insert farm details into Supabase.
     try:
         result = (
             supabase.table("farms")
@@ -334,6 +353,7 @@ def create_farm(farm: Farm):
 def get_crop_batches():
     try:
         return supabase.table("crop_batches").select("*").execute().data
+
     except Exception as e:
         print("CROP BATCHES ERROR:", repr(e))
         raise HTTPException(
@@ -363,7 +383,7 @@ def get_weather():
 def fetch_weather_by_location(location: str):
 
     try:
-        # 1. Find the selected taluk
+        # 1. Find the selected taluk.
         location_name = location.strip()
 
         selected = next(
@@ -381,11 +401,11 @@ def fetch_weather_by_location(location: str):
                 detail="Taluk not supported. Please select a registered taluk."
             )
 
-        # 2. Retrieve predefined coordinates
+        # 2. Retrieve predefined coordinates.
         latitude = selected["latitude"]
         longitude = selected["longitude"]
 
-        # 3. Call Open-Meteo Weather API
+        # 3. Call Open-Meteo Weather API.
         weather_url = "https://api.open-meteo.com/v1/forecast"
 
         params = {
@@ -405,7 +425,7 @@ def fetch_weather_by_location(location: str):
         response.raise_for_status()
         weather = response.json()
 
-        # 4. Prepare weather information
+        # 4. Prepare weather information.
         weather_data = {
             "latitude": latitude,
             "longitude": longitude,
@@ -415,14 +435,14 @@ def fetch_weather_by_location(location: str):
             "forecast_date": weather["daily"]["time"][0]
         }
 
-        # 5. Save weather information in Supabase
+        # 5. Save weather information in Supabase.
         result = (
             supabase.table("weather_data")
             .insert(weather_data)
             .execute()
         )
 
-        # 6. Return the result
+        # 6. Return the result.
         return {
             "message": "Weather fetched and saved successfully",
             "location": location_name,
@@ -457,6 +477,7 @@ def fetch_weather_by_location(location: str):
 def get_markets():
     try:
         return supabase.table("markets").select("*").execute().data
+
     except Exception as e:
         print("MARKETS ERROR:", repr(e))
         raise HTTPException(
@@ -473,6 +494,7 @@ def get_markets():
 def get_market_prices():
     try:
         return supabase.table("market_prices").select("*").execute().data
+
     except Exception as e:
         print("MARKET PRICES ERROR:", repr(e))
         raise HTTPException(
@@ -494,6 +516,7 @@ def get_loss_predictions():
             .execute()
             .data
         )
+
     except Exception as e:
         print("LOSS PREDICTIONS ERROR:", repr(e))
         raise HTTPException(
@@ -510,6 +533,7 @@ def get_loss_predictions():
 def get_routes():
     try:
         return supabase.table("routes").select("*").execute().data
+
     except Exception as e:
         print("ROUTES ERROR:", repr(e))
         raise HTTPException(
@@ -531,9 +555,333 @@ def get_recommendations():
             .execute()
             .data
         )
+
     except Exception as e:
         print("RECOMMENDATIONS ERROR:", repr(e))
         raise HTTPException(
             status_code=500,
             detail="Unable to fetch recommendations.",
+        )
+
+
+# --------------------------------------------------
+# SOIL HEALTH DATA
+# --------------------------------------------------
+
+@app.get("/soil-health/{district}/{block}/{village}")
+def get_soil_health(
+    district: str,
+    block: str,
+    village: str
+):
+    try:
+        # 1. Fetch soil-health records from Supabase
+        response = (
+            supabase.table("soil_health_summary")
+            .select("*")
+            .ilike("district_name", district.strip())
+            .ilike("block_name", block.strip())
+            .ilike("village_name", village.strip())
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Soil health data not found for this village"
+            )
+
+        # 2. Calculate percentages for each soil parameter
+        def build_distribution(row, categories):
+
+            total = sum(
+                row.get(category + "_count", 0) or 0
+                for category in categories
+            )
+
+            result = {}
+
+            for category in categories:
+                count = row.get(category + "_count", 0) or 0
+
+                percentage = (
+                    round((count / total) * 100, 2)
+                    if total > 0 else 0
+                )
+
+                result[category.replace("_", " ")] = {
+                    "count": count,
+                    "percentage": percentage
+                }
+
+            return {
+                "total_observations": total,
+                "categories": result
+            }
+
+        # 3. Prepare records with calculated percentages
+        records = []
+
+        for row in response.data:
+
+            soil_health_percentages = {
+
+                "boron": build_distribution(
+                    row,
+                    ["boron_deficient", "boron_sufficient"]
+                ),
+
+                "copper": build_distribution(
+                    row,
+                    ["copper_deficient", "copper_sufficient"]
+                ),
+
+                "electrical_conductivity": build_distribution(
+                    row,
+                    ["ec_non_saline", "ec_saline"]
+                ),
+
+                "iron": build_distribution(
+                    row,
+                    ["iron_deficient", "iron_sufficient"]
+                ),
+
+                "manganese": build_distribution(
+                    row,
+                    ["manganese_deficient", "manganese_sufficient"]
+                ),
+
+                "nitrogen": build_distribution(
+                    row,
+                    ["nitrogen_low", "nitrogen_medium", "nitrogen_high"]
+                ),
+
+                "organic_carbon": build_distribution(
+                    row,
+                    [
+                        "organic_carbon_low",
+                        "organic_carbon_medium",
+                        "organic_carbon_high"
+                    ]
+                ),
+
+                "phosphorus": build_distribution(
+                    row,
+                    ["phosphorus_low", "phosphorus_medium", "phosphorus_high"]
+                ),
+
+                "potassium": build_distribution(
+                    row,
+                    ["potassium_low", "potassium_medium", "potassium_high"]
+                ),
+
+                "soil_ph": build_distribution(
+                    row,
+                    [
+                        "soil_ph_acidic",
+                        "soil_ph_neutral",
+                        "soil_ph_alkaline"
+                    ]
+                ),
+
+                "sulphur": build_distribution(
+                    row,
+                    ["sulphur_deficient", "sulphur_sufficient"]
+                ),
+
+                "zinc": build_distribution(
+                    row,
+                    ["zinc_deficient", "zinc_sufficient"]
+                )
+            }
+
+            records.append({
+                **row,
+                "soil_health_percentages": soil_health_percentages
+            })
+
+        # 4. Return final response
+        return {
+            "district": district,
+            "block": block,
+            "village": village,
+            "records": records
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+        print("SOIL HEALTH ERROR:", repr(e))
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to fetch soil health data. Check the server terminal."
+        )
+
+
+# --------------------------------------------------
+# CROP RECOMMENDATION API
+# --------------------------------------------------
+
+def build_recommendation_soil_data(row: dict) -> dict:
+    """
+    Build the percentage distributions required by recommend_crops().
+    The source data contains village-level category counts, not farm-level
+    laboratory measurements.
+    """
+
+    parameter_categories = {
+        "boron": ["boron_deficient", "boron_sufficient"],
+        "copper": ["copper_deficient", "copper_sufficient"],
+        "electrical_conductivity": ["ec_non_saline", "ec_saline"],
+        "iron": ["iron_deficient", "iron_sufficient"],
+        "manganese": ["manganese_deficient", "manganese_sufficient"],
+        "nitrogen": ["nitrogen_low", "nitrogen_medium", "nitrogen_high"],
+        "organic_carbon": [
+            "organic_carbon_low",
+            "organic_carbon_medium",
+            "organic_carbon_high"
+        ],
+        "phosphorus": [
+            "phosphorus_low",
+            "phosphorus_medium",
+            "phosphorus_high"
+        ],
+        "potassium": [
+            "potassium_low",
+            "potassium_medium",
+            "potassium_high"
+        ],
+        "soil_ph": [
+            "soil_ph_acidic",
+            "soil_ph_neutral",
+            "soil_ph_alkaline"
+        ],
+        "sulphur": ["sulphur_deficient", "sulphur_sufficient"],
+        "zinc": ["zinc_deficient", "zinc_sufficient"]
+    }
+
+    # Prefixes are chosen to match the category-name parsing in
+    # crop_recommendation.py:
+    # category.split(" ", 1)[-1]
+    category_prefixes = {
+        "boron": "boron",
+        "copper": "copper",
+        "electrical_conductivity": "ec",
+        "iron": "iron",
+        "manganese": "manganese",
+        "nitrogen": "nitrogen",
+        "organic_carbon": "carbon",
+        "phosphorus": "phosphorus",
+        "potassium": "potassium",
+        "soil_ph": "pH",
+        "sulphur": "sulphur",
+        "zinc": "zinc"
+    }
+
+    source_prefixes = {
+        "boron": "boron_",
+        "copper": "copper_",
+        "electrical_conductivity": "ec_",
+        "iron": "iron_",
+        "manganese": "manganese_",
+        "nitrogen": "nitrogen_",
+        "organic_carbon": "organic_carbon_",
+        "phosphorus": "phosphorus_",
+        "potassium": "potassium_",
+        "soil_ph": "soil_ph_",
+        "sulphur": "sulphur_",
+        "zinc": "zinc_"
+    }
+
+    soil_health_percentages = {}
+
+    for parameter, source_categories in parameter_categories.items():
+        total = sum(
+            row.get(f"{category}_count", 0) or 0
+            for category in source_categories
+        )
+
+        categories = {}
+        prefix = category_prefixes[parameter]
+        source_prefix = source_prefixes[parameter]
+
+        for source_category in source_categories:
+            count = row.get(f"{source_category}_count", 0) or 0
+            suffix = source_category.removeprefix(source_prefix)
+            label = f"{prefix} {suffix.replace('_', ' ')}"
+
+            percentage = round((count / total) * 100, 2) if total else 0
+
+            categories[label] = {
+                "count": count,
+                "percentage": percentage
+            }
+
+        soil_health_percentages[parameter] = {
+            "total_observations": total,
+            "categories": categories
+        }
+
+    return soil_health_percentages
+
+
+@app.post("/crop-recommendations")
+def get_crop_recommendations(request: CropRecommendationRequest):
+    try:
+        # Fetch the most recent available village-level soil-health record.
+        response = (
+            supabase.table("soil_health_summary")
+            .select("*")
+            .ilike("district_name", request.district.strip())
+            .ilike("block_name", request.block.strip())
+            .ilike("village_name", request.village.strip())
+            .order("year", desc=True)
+            .limit(1)
+            .execute()
+        )
+
+        if not response.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Soil-health data not found for this village"
+            )
+
+        soil_record = response.data[0]
+
+        # Convert the raw village counts into distributions for the engine.
+        soil_record_for_engine = {
+            **soil_record,
+            "soil_health_percentages": build_recommendation_soil_data(soil_record)
+        }
+
+        recommendations = recommend_crops(soil_record_for_engine)
+
+        if not recommendations:
+            raise HTTPException(
+                status_code=422,
+                detail="Insufficient soil-health data to generate recommendations"
+            )
+
+        return {
+            "district": request.district.strip(),
+            "block": request.block.strip(),
+            "village": request.village.strip(),
+            "data_year": soil_record.get("year"),
+            "data_scope": "Village-level historical soil-health summary",
+            "recommended_crops": recommendations
+        }
+
+    except HTTPException:
+        raise
+
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    except Exception as e:
+        print("CROP RECOMMENDATION ERROR:", repr(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate crop recommendations. Check the server terminal."
         )
