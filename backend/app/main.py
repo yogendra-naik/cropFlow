@@ -1,5 +1,6 @@
 
 import os
+from datetime import date, datetime
 from pathlib import Path
 
 import requests
@@ -7,6 +8,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from app.crop_recommendation import recommend_crops
+from app.harvest_prediction import predict_harvest_date
 
 from app.database import supabase
 
@@ -64,6 +66,25 @@ class CropRecommendationRequest(BaseModel):
     district: str = Field(min_length=2)
     block: str = Field(min_length=2)
     village: str = Field(min_length=2)
+
+
+class HarvestPredictionRequest(BaseModel):
+    crop: str = Field(min_length=2)
+    variety: str = Field(min_length=2)
+    sowing_date: str = Field(
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+        description="Sowing date in YYYY-MM-DD format"
+    )
+
+
+class CropBatchCreate(BaseModel):
+    farm_id: str = Field(min_length=1)
+    crop_name: str = Field(min_length=2)
+    variety: str = Field(min_length=2)
+    quantity_kg: float = Field(gt=0)
+    sowing_date: date
+    storage_capacity_kg: float | None = Field(default=None, gt=0)
+    storage_days: int | None = Field(default=None, ge=0)
 
 
 # --------------------------------------------------
@@ -359,6 +380,71 @@ def get_crop_batches():
         raise HTTPException(
             status_code=500,
             detail="Unable to fetch crop batches.",
+        )
+
+
+@app.post("/crop-batches", status_code=201)
+def create_crop_batch(batch: CropBatchCreate):
+    """Create a crop batch and save its estimated harvest date."""
+    try:
+        # Reuse the existing maturity-duration prediction module.
+        harvest_window = predict_harvest_date(
+            crop=batch.crop_name.strip(),
+            variety=batch.variety.strip(),
+            sowing_date=batch.sowing_date.isoformat(),
+        )
+
+        earliest = date.fromisoformat(
+            harvest_window["earliest_harvest_date"]
+        )
+        latest = date.fromisoformat(
+            harvest_window["latest_harvest_date"]
+        )
+
+        # crop_batches.expected_harvest_date is a single DATE column.
+        # Save the midpoint of the predicted window and return the full window.
+        expected_harvest_date = earliest + (latest - earliest) // 2
+
+        crop_batch_data = {
+            "farm_id": batch.farm_id,
+            "crop_name": batch.crop_name.strip(),
+            "variety": batch.variety.strip(),
+            "quantity_kg": batch.quantity_kg,
+            "sowing_date": batch.sowing_date.isoformat(),
+            "expected_harvest_date": expected_harvest_date.isoformat(),
+        }
+
+        # Include optional storage values only when the client supplies them.
+        if batch.storage_capacity_kg is not None:
+            crop_batch_data["storage_capacity_kg"] = batch.storage_capacity_kg
+        if batch.storage_days is not None:
+            crop_batch_data["storage_days"] = batch.storage_days
+
+        result = (
+            supabase.table("crop_batches")
+            .insert(crop_batch_data)
+            .execute()
+        )
+
+        return {
+            "message": "Crop batch created successfully",
+            "prediction_type": "rule_based_maturity_estimate",
+            "expected_harvest_date_saved": expected_harvest_date.isoformat(),
+            "harvest_window": {
+                "earliest_harvest_date": earliest.isoformat(),
+                "latest_harvest_date": latest.isoformat(),
+            },
+            "data": result.data,
+        }
+
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    except Exception as e:
+        print("CREATE CROP BATCH ERROR:", repr(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to create crop batch. Check the server terminal.",
         )
 
 
@@ -884,4 +970,38 @@ def get_crop_recommendations(request: CropRecommendationRequest):
         raise HTTPException(
             status_code=500,
             detail="Unable to generate crop recommendations. Check the server terminal."
+        )
+
+
+# --------------------------------------------------
+# CROP HARVESTING-DATE PREDICTION API
+# --------------------------------------------------
+
+@app.post("/predict-harvest-date")
+def get_harvest_prediction(request: HarvestPredictionRequest):
+    """
+    Estimate the harvest window from crop maturity duration
+    and the farmer-provided sowing date.
+    """
+    try:
+        result = predict_harvest_date(
+            crop=request.crop.strip(),
+            variety=request.variety.strip(),
+            sowing_date=request.sowing_date
+        )
+
+        return {
+            "status": "success",
+            "prediction_type": "rule_based_maturity_estimate",
+            "harvest_prediction": result
+        }
+
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    except Exception as e:
+        print("HARVEST DATE PREDICTION ERROR:", repr(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to calculate the harvest window. Check the server terminal."
         )
