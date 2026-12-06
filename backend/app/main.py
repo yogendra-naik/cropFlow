@@ -11,6 +11,7 @@ from app.crop_recommendation import recommend_crops
 from app.harvest_prediction import predict_harvest_date
 
 from app.database import supabase
+from app.post_harvest_loss import estimate_post_harvest_loss
 
 
 # --------------------------------------------------
@@ -85,6 +86,14 @@ class CropBatchCreate(BaseModel):
     sowing_date: date
     storage_capacity_kg: float | None = Field(default=None, gt=0)
     storage_days: int | None = Field(default=None, ge=0)
+
+class PostHarvestLossRequest(BaseModel):
+    crop_batch_id: str = Field(min_length=1)
+    harvested_quantity_kg: float = Field(gt=0)
+    initial_damaged_quantity_kg: float = Field(ge=0)
+    storage_method: str = Field(min_length=2)
+    storage_duration_days: int = Field(gt=0)
+    packaging_type: str = Field(min_length=2)
 
 
 # --------------------------------------------------
@@ -608,6 +617,113 @@ def get_loss_predictions():
         raise HTTPException(
             status_code=500,
             detail="Unable to fetch loss predictions.",
+        )
+
+
+# --------------------------------------------------
+# POST-HARVEST LOSS PREDICTION
+# --------------------------------------------------
+
+@app.post("/predict-post-harvest-loss", status_code=201)
+def predict_post_harvest_loss(request: PostHarvestLossRequest):
+    """Estimate post-harvest loss for an existing crop batch and save it."""
+    try:
+        # Retrieve crop details from the existing crop batch.
+        batch_result = (
+            supabase.table("crop_batches")
+            .select("id, crop_name, quantity_kg, storage_days")
+            .eq("id", request.crop_batch_id)
+            .limit(1)
+            .execute()
+        )
+
+        if not batch_result.data:
+            raise HTTPException(
+                status_code=404,
+                detail="Crop batch not found. Check crop_batch_id."
+            )
+
+        batch = batch_result.data[0]
+        crop_name = batch.get("crop_name")
+        registered_quantity = float(batch.get("quantity_kg") or 0)
+
+        if not crop_name:
+            raise HTTPException(
+                status_code=422,
+                detail="Crop name is missing from the registered crop batch."
+            )
+
+        if request.harvested_quantity_kg > registered_quantity:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Harvested quantity cannot exceed the registered "
+                    "crop batch quantity."
+                )
+            )
+
+        if request.initial_damaged_quantity_kg > request.harvested_quantity_kg:
+            raise HTTPException(
+                status_code=422,
+                detail="Initial damaged quantity cannot exceed harvested quantity."
+            )
+
+        # Run the existing Version 2.0 calculation engine.
+        prediction = estimate_post_harvest_loss(
+            crop=crop_name,
+            harvested_quantity=request.harvested_quantity_kg,
+            initial_damaged_quantity=request.initial_damaged_quantity_kg,
+            storage_method=request.storage_method,
+            storage_duration_days=request.storage_duration_days,
+            packaging_type=request.packaging_type,
+        )
+
+        # Preserve compatibility with the existing database columns.
+        # spoilage_risk is intentionally omitted until a validated risk
+        # classification method is defined.
+        prediction_data = {
+            "crop_batch_id": request.crop_batch_id,
+            "predicted_loss_percent": prediction["total_loss_percent"],
+            "harvested_quantity_kg": prediction["harvested_quantity_kg"],
+            "initial_damaged_quantity_kg": prediction["initial_damaged_quantity_kg"],
+            "storage_method": prediction["storage_method"],
+            "storage_duration_days": prediction["storage_duration_days"],
+            "packaging_type": prediction["packaging_type"],
+            "estimated_storage_loss_kg": prediction["estimated_storage_loss_kg"],
+            "remaining_usable_quantity_kg": prediction["remaining_usable_quantity_kg"],
+            "total_loss_kg": prediction["total_loss_kg"],
+            "total_loss_percent": prediction["total_loss_percent"],
+            "estimation_method": prediction["estimation_method"],
+            "model_version": prediction["model_version"],
+            "prediction_date": datetime.now().astimezone().isoformat(),
+        }
+
+        saved_result = (
+            supabase.table("loss_predictions")
+            .insert(prediction_data)
+            .execute()
+        )
+
+        return {
+            "status": "success",
+            "message": "Post-harvest loss prediction saved successfully.",
+            "crop_batch_id": request.crop_batch_id,
+            "crop_name": crop_name,
+            "prediction": prediction,
+            "saved_record": saved_result.data,
+        }
+
+    except HTTPException:
+        raise
+
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    except Exception as e:
+        print("POST-HARVEST LOSS PREDICTION ERROR:", repr(e))
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to save post-harvest loss prediction. Check server terminal."
         )
 
 
