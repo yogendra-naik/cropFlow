@@ -13,6 +13,8 @@ from app.harvest_prediction import predict_harvest_date
 from app.database import supabase
 from app.post_harvest_loss import estimate_post_harvest_loss
 
+from app.mandi_service import import_mandi_prices
+
 
 # --------------------------------------------------
 # KARNATAKA TALUK LOCATIONS
@@ -1120,4 +1122,21 @@ def get_harvest_prediction(request: HarvestPredictionRequest):
         raise HTTPException(
             status_code=500,
             detail="Unable to calculate the harvest window. Check the server terminal."
+        )
+
+
+
+@app.post("/import-mandi-prices")
+def import_mandi_prices_endpoint():
+    try:
+        result = import_mandi_prices()
+        return {
+            "message": "AGMARKNET mandi price import completed",
+            "data": result
+        }
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Mandi price import failed: {str(e)}"
         )
