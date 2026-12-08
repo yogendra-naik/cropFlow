@@ -14,6 +14,8 @@ from app.database import supabase
 from app.post_harvest_loss import estimate_post_harvest_loss
 
 from app.mandi_service import import_mandi_prices
+from app.market_recommendation import generate_market_recommendations
+from app.route_service import generate_farmer_routes
 
 
 # --------------------------------------------------
@@ -1124,6 +1126,38 @@ def get_harvest_prediction(request: HarvestPredictionRequest):
             detail="Unable to calculate the harvest window. Check the server terminal."
         )
 
+
+
+class MarketRecommendationRequest(BaseModel):
+    farmer_id: str = Field(min_length=1)
+
+
+@app.post("/generate-recommendations")
+def generate_recommendations_endpoint(request: MarketRecommendationRequest):
+    try:
+        return generate_market_recommendations(request.farmer_id)
+    except Exception as e:
+        print("GENERATE RECOMMENDATIONS ERROR:", repr(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to generate recommendations: {str(e)}",
+        )
+
+
+class RouteGenerationRequest(BaseModel):
+    farmer_id: str = Field(min_length=1)
+
+
+@app.post("/generate-routes")
+def generate_routes_endpoint(request: RouteGenerationRequest):
+    try:
+        return generate_farmer_routes(request.farmer_id)
+    except Exception as e:
+        print("GENERATE ROUTES ERROR:", repr(e))
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to generate routes: {str(e)}",
+        )
 
 
 @app.post("/import-mandi-prices")

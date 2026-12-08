@@ -600,8 +600,11 @@ def geocode_markets(
 # --------------------------------------------------
 
 def import_mandi_prices():
+    start_total = time.perf_counter()
 
+    t0 = time.perf_counter()
     records = fetch_karnataka_mandi_prices()
+    print(f"[Mandi Import] Fetched {len(records)} records in {time.perf_counter() - t0:.2f}s")
 
     if not records:
         return {
@@ -614,13 +617,37 @@ def import_mandi_prices():
             "skipped": []
         }
 
+    t1 = time.perf_counter()
     market_result = synchronize_markets(records)
+    print(f"[Mandi Import] Synchronized markets in {time.perf_counter() - t1:.2f}s")
 
     markets = market_result["market_lookup"]
+
+    t2 = time.perf_counter()
+    existing_rows = (
+        supabase.table("market_prices")
+        .select("market_id, crop_name, arrival_date, source, variety, grade")
+        .eq("source", "AGMARKNET")
+        .execute()
+        .data
+    ) or []
+    existing_keys = {
+        (
+            str(r.get("market_id") or ""),
+            str(r.get("crop_name") or ""),
+            str(r.get("arrival_date") or ""),
+            str(r.get("source") or ""),
+            r.get("variety"),
+            r.get("grade"),
+        )
+        for r in existing_rows
+    }
+    print(f"[Mandi Import] Loaded {len(existing_keys)} existing keys in {time.perf_counter() - t2:.2f}s")
 
     imported = 0
     duplicates = 0
     skipped = []
+    to_insert = []
 
     for record in records:
 
@@ -678,29 +705,28 @@ def import_mandi_prices():
             # Verify the official unit before using this conversion.
             price_per_kg = modal_price / 100
 
-            existing_price = (
-                supabase.table("market_prices")
-                .select("id")
-                .eq("market_id", market_id)
-                .eq("crop_name", commodity)
-                .eq("arrival_date", arrival_date)
-                .eq("source", "AGMARKNET")
-                .eq("variety", variety)
-                .eq("grade", grade)
-                .execute()
+            key = (
+                str(market_id),
+                commodity,
+                str(arrival_date),
+                "AGMARKNET",
+                variety,
+                grade,
             )
 
-            if existing_price.data:
+            if key in existing_keys:
                 duplicates += 1
                 continue
 
-            price_data = {
+            existing_keys.add(key)
+
+            to_insert.append({
                 "market_id": market_id,
                 "crop_name": commodity,
                 "price_per_kg": price_per_kg,
-                "min_price": min_price,
-                "max_price": max_price,
-                "modal_price": modal_price,
+                "min_price_per_quintal": min_price,
+                "max_price_per_quintal": max_price,
+                "modal_price_per_quintal": modal_price,
                 "variety": variety,
                 "grade": grade,
                 "arrival_date": arrival_date,
@@ -708,15 +734,7 @@ def import_mandi_prices():
                     datetime.now(timezone.utc).isoformat()
                 ),
                 "source": "AGMARKNET"
-            }
-
-            (
-                supabase.table("market_prices")
-                .insert(price_data)
-                .execute()
-            )
-
-            imported += 1
+            })
 
         except Exception as error:
 
@@ -725,6 +743,14 @@ def import_mandi_prices():
                 "commodity": record.get("commodity"),
                 "reason": str(error)
             })
+
+    t3 = time.perf_counter()
+    batch_size = 100
+    for i in range(0, len(to_insert), batch_size):
+        chunk = to_insert[i : i + batch_size]
+        supabase.table("market_prices").insert(chunk).execute()
+        imported += len(chunk)
+    print(f"[Mandi Import] Batch-inserted {imported} records in {time.perf_counter() - t3:.2f}s (Total: {time.perf_counter() - start_total:.2f}s)")
 
     return {
         "fetched": len(records),
