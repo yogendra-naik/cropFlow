@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+:root {
+  --color-primary: #075B3C;
+  --color-dark-green: #063D2E;
+  --color-light-green: #EAF6EE;
+  --color-bg: #F7F9F7;
+  --color-text: #17231D;
+  --color-warning: #F4B942;
+  --color-danger: #DC5252;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  margin: 0;
+}
